@@ -9,14 +9,14 @@ Légende : ✅ couvert par BankShield AI · 🟡 partiellement · ❌ hors péri
 
 | Incident technique | Ce qu'on voit dans les journaux | Couverture |
 |---|---|---|
-| Connexion avec des identifiants volés | Connexion réussie depuis un appareil ou un lieu inconnu | ✅ Agent 1 |
+| Connexion avec des identifiants volés | Connexion réussie depuis un appareil ou un lieu inconnu | ✅ Agent 1 (clients) |
 | Essais en masse d'identifiants volés (*credential stuffing*) | Nombreux échecs sur nombreux comptes depuis peu d'IP | ✅ Passerelle |
 | Bruteforce du PIN (USSD, application) | Échecs de PIN répétés sur un compte | ✅ Passerelle + agent 1 |
-| Virement frauduleux vers un nouveau bénéficiaire | Bénéficiaire ajouté puis virement immédiat, montant inhabituel | ✅ Agent 1 |
-| Consultation de comptes sans motif par un employé | Volume anormal, comptes hors portefeuille | ✅ Agent 2 |
-| Modification non autorisée de plafonds ou de coordonnées | `update_limit` / `update_phone` puis opération sur le même compte | ✅ Agents 2 + 3 |
+| Virement frauduleux vers un nouveau bénéficiaire | Bénéficiaire ajouté puis virement immédiat, montant inhabituel | ✅ Agent 1 (clients) |
+| Consultation de comptes sans motif par un employé | Volume anormal, comptes hors portefeuille | ✅ Agent 1 (employés) |
+| Modification non autorisée de plafonds ou de coordonnées | `update_limit` / `update_phone` puis opération sur le même compte | ✅ Agents 1 + 2 |
 | Auto-validation | Initiateur = validateur | ✅ Règle fixe |
-| Export massif de données clients | Volume exporté très supérieur à l'habitude | ✅ Agent 2 |
+| Export massif de données clients | Volume exporté très supérieur à l'habitude | ✅ Agent 1 (employés) |
 
 ## 2. Retard face aux attaques dopées à l'IA
 *Source : déclaration du gouverneur de la BCC, mai 2026.*
@@ -45,7 +45,7 @@ Légende : ✅ couvert par BankShield AI · 🟡 partiellement · ❌ hors péri
 | Incident technique | Ce qu'on voit | Couverture |
 |---|---|---|
 | Ouverture de compte avec une fausse identité | — | ❌ Contrôle à l'ouverture |
-| Changement de coordonnées sans vérification | `update_phone` sans contrôle renforcé | ✅ Agents 1 + 4 |
+| Changement de coordonnées sans vérification | `update_phone` sans contrôle renforcé | ✅ Agents 1 + 3 |
 | Comptes « mules » | Entrées et sorties rapides vers de nombreux bénéficiaires | 🟡 Signalé, l'analyse reste à la conformité |
 
 ## 5. Incidents de paiement mal suivis
@@ -62,16 +62,16 @@ Légende : ✅ couvert par BankShield AI · 🟡 partiellement · ❌ hors péri
 
 | Incident technique | Ce qu'on voit | Couverture |
 |---|---|---|
-| SIM swap puis interception des OTP | SIM changée récemment + opération sensible | ✅ Agent 4 |
-| Changement de numéro puis réinitialisation du mot de passe | `update_phone` → `reset_password` → virement | ✅ Agents 1 + 3 |
-| Complicité d'un vendeur de SIM ou d'un employé | Modification interne + SIM swap sur le même client | ✅ Agent 3 (C1) |
+| SIM swap puis interception des OTP | SIM changée récemment + opération sensible | ✅ Agent 3 |
+| Changement de numéro puis réinitialisation du mot de passe | `update_phone` → `reset_password` → virement | ✅ Agents 1 + 2 |
+| Complicité d'un vendeur de SIM ou d'un employé | Modification interne + SIM swap sur le même client | ✅ Agent 2 (C1) |
 
 ## 7. Protection des consommateurs
 *Source : mises en garde de la BCC (ex. « Crédit Rapid », novembre 2026).*
 
 | Incident technique | Ce qu'on voit | Couverture |
 |---|---|---|
-| Client bloqué à tort sans explication | Faux positif non notifié | ✅ Agent 4 |
+| Client bloqué à tort sans explication | Faux positif non notifié | ✅ Agent 3 |
 | OTP obtenu par un faux conseiller | OTP validé puis virement inhabituel | 🟡 Rappel dans l'OTP + surveillance par l'agent 1 |
 | Fausse application non agréée | — | ❌ Veille et sensibilisation |
 
