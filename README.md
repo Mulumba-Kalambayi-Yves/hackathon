@@ -2,7 +2,7 @@
 
 > Hackathon Rawbank × UPC — projet d'équipe.
 > 🏷️ **Nom provisoire** : « BankShield AI » est un nom de travail, **à refaire** (vérifier qu'aucun produit existant ne le porte).
-> 📚 **Documents détaillés** : [constats de la BCC et déroulement](docs/integration-bcc-et-deroulement.md) · [incidents techniques](docs/incidents-techniques.md) · [ce qui nous distingue](docs/differenciation.md)
+> 📚 **Documents détaillés** : [constats de la BCC et déroulement](docs/integration-bcc-et-deroulement.md) · [incidents techniques](docs/incidents-techniques.md) · [ce qui nous distingue](docs/differenciation.md) · [Mode d'emploi de la Sandbox](README.md#mode-demploi--sandbox-implémentée-v2)
 > Ce README sert de **référence commune** : ce qu'on construit, pourquoi, comment c'est découpé et qui fait quoi.
 
 ---
@@ -310,3 +310,99 @@ Pour un employé : `"actor": { "id": "emp_042", "type": "employee", "role": "con
 | **Angela** | Réponse et présentation | Agent 4 (OTP, validation superviseur, actions), tableau de bord, sous-agent `explainer`, pitch |
 
 **Workflow Git** : une branche par chantier (`feat/gateway`, `feat/agent-comptes`…), puis une pull request vers `main`.
+
+---
+
+## 🚀 Mode d'emploi & Sandbox implémentée (v2)
+
+> **Note sur l'état du dépôt** : Les sections 0 à 12 ci-dessus présentent la vision globale du hackathon (4 agents, 11 scénarios, piste `eve` / Next.js). Le code applicatif fonctionnel actuellement implémenté dans `src/` correspond au module **BankShield AI — Fabrique d'environnements & Sandbox (`SANDBOX_SPEC v2`)**, construit en **TypeScript (Fastify + React + SQLite)**.
+
+### Architecture implémentée (`bankshield-ai-sandbox`)
+
+- **Backend** : Fastify 5 (`127.0.0.1:3001`), validation stricte **Zod**, base **SQLite** (`better-sqlite3` en mode `WAL` avec clés étrangères activées).
+- **Frontend** : React 19, React Router 7, Vite 6 (`127.0.0.1:5173` avec proxy `/api` vers `:3001`), Tailwind CSS 4, `lucide-react`.
+- **Tests** : Vitest 3 (`src/server/tests/` — isolation DB, passerelle de sécurité, moteur de règles, HITL, exécuteur et chaîne d'audit).
+
+#### Chaîne de traitement & garanties de sécurité
+
+1. **Isolation par environnement** (`src/server/modules/environments/environment.service.ts`) : chaque environnement possède son `env_id`, son compteur d'`epoch` (incrémenté à chaque reset) et ses propres entités fictives pré-générées (`src/server/database/seed.ts` : 4 comptes simulés en CDF, 3 profils employés `SUPPORT` / `BACKOFFICE_OP` / `ADMIN`, appareils, sessions USSD et transactions). Tous les environnements créés sont forcés côté serveur à `is_test_env = 1`.
+2. **Passerelle de sécurité** (`src/server/modules/security-gateway/`) : limite de payload JSON stricte à **16 Ko**, authentification `local_demo` (loopback `127.0.0.1` uniquement, interdite en production) ou `bearer` (`API_BEARER_TOKEN`), limitation de débit (`HTTP 429`) et détection de signaux d'injection de prompt.
+3. **Adaptateur d'agents** (`src/server/modules/agents/agent-adapter.ts`) : mode `stub` (local par défaut) ou `http` (appel externe avec timeout configurable de `1000` à `5000 ms`).
+4. **Moteur de règles déterministe** (`src/server/modules/policy-engine/policy-engine.service.ts`) : autorité finale sur le `risk_score` et l'action proposée (`ALLOW`, `STEP_UP_AUTH`, `QUARANTINE`, `BLOCK`). L'IA est purement consultative et ne peut jamais abaisser une décision sous le seuil des règles déterministes (`RULE_UNBOUND_DEVICE`, `RULE_SIM_SWAP_RECENT`, `RULE_GEO_ANOMALY`, `RULE_USSD_BURST`, `RULE_PROMPT_INJECTION_SIGNAL`, etc.).
+   - `OBSERVE_ONLY` : observe et journalise sans rien exécuter.
+   - `APPROVAL_REQUIRED` : crée une proposition `PENDING` soumise à validation humaine.
+   - `AUTO_SAFE` : exécute automatiquement uniquement les actions sûres (`QUARANTINE`, ou `ALLOW` sans règlement financier final `SETTLED`) ; les blocages critiques exigent une validation `ADMIN`.
+5. **Validation Humaine / HITL** (`src/server/modules/human-decision/decision.service.ts`) : décisions `APPROVE`, `REJECT` ou `OVERRIDE` avec motif, ré-authentification simulée (`NONE`, `OTP_MOCK`, `PASSKEY_MOCK`), `Idempotency-Key`, vérification d'intégrité (`proposal_hash`), contrôle d'expiration et d'epoch.
+6. **Exécuteur borné** (`src/server/modules/executor/executor.service.ts`) : modifie uniquement les tables locales SQLite (`compte_simule`, `employe_simule`, appareils, sessions USSD, transactions) dans une transaction `BEGIN IMMEDIATE` avec `SAVEPOINT`, sans aucun appel réseau sortant.
+7. **Journal d'audit chaîné SHA-256** (`src/server/modules/audit/audit.service.ts`) : entrées chaînées (`chain_seq`, `prev_hash`, `entry_hash`), vérification cryptographique (`/audit/verify`) et export CSV/JSON (`/audit/export`).
+
+---
+
+### Installation et lancement
+
+#### 1. Prérequis et installation
+- **Node.js** (v20+ recommandé).
+- Installer les dépendances :
+  ```bash
+  npm install
+  ```
+- *(Optionnel)* Copier `.env.example` en `.env` si vous souhaitez personnaliser la configuration. Par défaut en développement, le serveur fonctionne sans configuration manuelle (`AUTH_MODE=local_demo`, `AGENT_ADAPTER_MODE=stub`, `DB_PATH=./data/bankshield_sandbox.sqlite`).
+
+#### 2. Base de données et démarrage
+- *(Optionnel — exécuté automatiquement au démarrage du serveur en dev)* Migrer et peupler la base SQLite :
+  ```bash
+  npm run db:migrate
+  npm run db:seed
+  ```
+- Lancer le serveur API et l'interface web simultanément :
+  ```bash
+  npm run dev
+  ```
+  - **Interface Web (UI)** : `http://127.0.0.1:5173`
+  - **API Backend** : `http://127.0.0.1:3001` (`/api/health`)
+
+#### 3. Tests, typage et build
+```bash
+npm test       # Lance la suite de tests Vitest
+npm run typecheck  # Vérifie le typage TypeScript (serveur + client)
+npm run build      # Compile le serveur et l'interface pour la production
+```
+> En mode `NODE_ENV=production`, `AUTH_MODE=bearer` et un `API_BEARER_TOKEN` d'au moins 32 caractères sont obligatoires.
+
+---
+
+### Parcours d'utilisation dans l'interface (5 écrans)
+
+1. **`1. Environnements` (`/`)** : sélectionner un environnement pré-rempli (`env-target-sim-01` ou `env-sandbox-lab-01`) ou en créer un nouveau, changer le mode d'exécution IA (`OBSERVE_ONLY`, `APPROVAL_REQUIRED`, `AUTO_SAFE`), ou réinitialiser (`Reset`) l'environnement en incrémentant l'`epoch`.
+2. **`2. Simulations & Attaques` (`/simulations`)** :
+   - Lancer en un clic l'un des 4 scénarios prédéfinis :
+     - `ato_sim_swap_injection` : **ATO Critique** (SIM swap récent + rafale USSD + prompt injection).
+     - `ato_step_up_anomaly` : **ATO Modéré** (montant > 3× la moyenne + nouvelle géolocalisation).
+     - `insider_privilege_abuse` : **Insider Threat** (abus de privilèges back-office support).
+     - `legit_false_positive` : **Activité Légitime** (baseline / faux positif).
+   - Ou injecter manuellement un événement sur un canal (`login`, `ussd`, `transfer`, `backoffice`).
+3. **`3. File Propositions` (`/proposals`)** : consulter et filtrer les propositions (`PENDING`, `DECIDED`, `AUTO_COMMITTED`, `OBSERVED_ONLY`, `EXPIRED`, `CANCELLED`), leur score déterministe, le score consultatif IA et les règles déclenchées.
+4. **`4. Validation Humaine` (`/decide`)** : approuver (`APPROVE`), rejeter (`REJECT`) ou outrepasser (`OVERRIDE`) une proposition `PENDING` en tant qu'`ANALYST` ou `ADMIN` avec ré-authentification simulée et motif.
+5. **`5. Événements & Audit` (`/audit`)** : consulter les événements et le journal d'audit, vérifier cryptographiquement l'intégrité de la chaîne SHA-256 et exporter le registre en **CSV** ou **JSON**.
+
+---
+
+### Référence rapide des routes API
+
+| Méthode & Route | Rôle |
+|---|---|
+| `GET /api/health` | État du service, mode d'auth et adaptateur actif |
+| `GET / POST /api/envs` | Lister ou créer un environnement sandbox |
+| `GET /api/envs/:env_id` | Détail et compteurs d'un environnement |
+| `PATCH /api/envs/:env_id/mode` | Changer le mode IA (`OBSERVE_ONLY` / `APPROVAL_REQUIRED` / `AUTO_SAFE`) |
+| `POST /api/envs/:env_id/reset` | Réinitialiser l'environnement et incrémenter l'`epoch` |
+| `GET /api/scenarios` | Lister les 4 scénarios d'attaque / baseline |
+| `POST /api/envs/:env_id/red/run` | Exécuter un scénario prédéfini |
+| `POST /api/envs/:env_id/ingress/:channel` | Injecter un événement manuel (`login`, `ussd`, `transfer`, `backoffice`) |
+| `GET /api/envs/:env_id/proposals` | Lister les propositions (avec filtres) |
+| `GET /api/envs/:env_id/proposals/:proposal_id` | Détail d'une proposition |
+| `POST /api/envs/:env_id/proposals/:proposal_id/decide` | Décision humaine HITL (`APPROVE` / `REJECT` / `OVERRIDE`) |
+| `GET /api/envs/:env_id/events` | Lister les événements d'attaque enregistrés |
+| `GET /api/envs/:env_id/audit` | Consulter le journal d'audit paginé |
+| `GET /api/envs/:env_id/audit/verify` | Vérifier l'intégrité de la chaîne SHA-256 |
+| `GET /api/envs/:env_id/audit/export` | Exporter l'audit (`?format=csv` ou `json`) |
