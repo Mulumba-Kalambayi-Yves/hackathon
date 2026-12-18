@@ -2,7 +2,7 @@
 
 > Hackathon Rawbank × UPC — projet d'équipe.
 > 🏷️ **Nom provisoire** : « BankShield AI » est un nom de travail, **à refaire** (vérifier qu'aucun produit existant ne le porte).
-> 📦 **La solution se poursuit dans le dépôt dédié `AETHERION-220/Agentique-IA-rawbamk-`** (privé : demander l'accès à Tsaphnath).
+> 📚 **Documents détaillés** : [constats de la BCC et déroulement](docs/integration-bcc-et-deroulement.md) · [incidents techniques](docs/incidents-techniques.md) · [ce qui nous distingue](docs/differenciation.md)
 > Ce README sert de **référence commune** : ce qu'on construit, pourquoi, comment c'est découpé et qui fait quoi.
 
 ---
@@ -90,6 +90,23 @@ Une banque dépend fortement de ses systèmes informatiques : gestion des compte
 > On reste modestes : BankShield AI **ne remplace pas** les dispositifs existants de la banque (core banking, conformité, lutte anti-blanchiment). C'est une **couche de détection et de réponse** qui se branche devant eux.
 
 Sources : [BCC, rapport annuel 2021](https://resources.bcc.cd/publications/rapport-annuel/livre_rapport_annuel_2021_bcc_28_09_2023.pdf) · [Bankable, mai 2026](https://bankable.africa/en/news/1105-2914-drc-central-bank-warns-financial-sector-unprepared-for-ai-enabled-cyber-threats) · [ENACT/ISS, fraude au SIM swap en RDC](https://issafrica.org/enactafrica/enact-observer/la-repression-insuffisante-aggrave-la-fraude-par-echange-de-cartes-sim-en-rdc)
+
+### 1.2 Pertinence : les incidents techniques couverts
+
+Le rapport de la BCC nomme des **catégories de risques**. Nous les avons traduites en **incidents techniques concrets** (des exemples habituels dans une banque, pas des faits tirés du rapport), puis vérifié lesquels BankShield AI couvre.
+
+| Problème relevé | ✅ Couverts | 🟡 Partiels | ❌ Hors périmètre | Exemple clé |
+|---|:-:|:-:|:-:|---|
+| 1. Fraude interne et externe | 8 | — | — | Identifiants volés, auto-validation, export massif |
+| 2. Attaques dopées à l'IA | 2 | 2 | — | Injection de prompt sans effet : le LLM ne décide pas |
+| 3. Systèmes anciens, interfaces peu protégées | 3 | — | 2 | Accès au compte d'un autre via l'API (IDOR) |
+| 4. Identification des clients, anti-blanchiment | 1 | 1 | 1 | Changement de coordonnées sans vérification |
+| 5. Incidents de paiement mal suivis | 3 | — | — | Journal modifié après coup → détecté |
+| 6. SIM swap et mobile money | 3 | — | — | OTP intercepté après un SIM swap |
+| 7. Protection des consommateurs | 1 | 1 | 1 | Client bloqué à tort → notifié et peut contester |
+| **Total** | **21** | **4** | **4** | |
+
+Les incidents ❌ (failles du système central, pannes, ouverture de compte, fausses applications) sont des **limites assumées**, à citer nous-mêmes devant le jury. Détail complet : [docs/incidents-techniques.md](docs/incidents-techniques.md).
 
 ## 2. Le problème
 
@@ -289,6 +306,7 @@ Pour un employé : `"actor": { "id": "emp_042", "type": "employee", "role": "con
 | **Tsaphnath** | Sécurité | Passerelle, règles de l'agent 3, journal d'audit, validations humaines sur tous les outils eve, protection des routes |
 | **Tayron** | Sandbox de test | Simulateur d'attaques, données fictives, sandbox eve et Docker, évaluations eve, intégration continue |
 | **Yves** | Détection | Agent 1 (comptes), agent 2 (employés), corrélation de l'agent 3, recalcul planifié des profils |
+| **Camille** | Construction | Initialisation du projet eve, structure du code, contrat zod, assemblage des modules |
 | **Angela** | Réponse et présentation | Agent 4 (OTP, validation superviseur, actions), tableau de bord, sous-agent `explainer`, pitch |
 
 **Workflow Git** : une branche par chantier (`feat/gateway`, `feat/agent-comptes`…), puis une pull request vers `main`.

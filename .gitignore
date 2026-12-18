@@ -1,0 +1,25 @@
+# Dépendances et builds
+node_modules/
+.next/
+dist/
+.eve/
+.vercel/
+
+# Secrets : ne jamais committer
+.env
+.env.*
+!.env.example
+
+# Données locales
+*.sqlite
+*.sqlite3
+*.db
+audit/*.jsonl
+data/generated/
+
+# Système / éditeurs
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+*.log
