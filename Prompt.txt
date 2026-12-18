@@ -1,0 +1,897 @@
+# MISSION : DÉVELOPPEMENT COMPLET DU SOUS-SYSTÈME BANKSHIELD AI — FABRIQUE D'ENVIRONNEMENTS & SANDBOX
+
+Tu es un ingénieur logiciel senior spécialisé en TypeScript, architecture backend, cybersécurité applicative, bases de données et développement d'interfaces web.
+
+Ta mission consiste à **implémenter concrètement et intégralement le sous-système « Fabrique d'environnements & Sandbox » de BankShield AI**, conformément au document de spécification `SANDBOX_SPEC v2` fourni dans le contexte du projet.
+
+Il ne s'agit pas de produire un simple plan technique, une maquette ou des exemples de code. Tu dois travailler directement dans le workspace, créer et modifier les fichiers nécessaires, installer les dépendances, implémenter les fonctionnalités, exécuter les tests et corriger les erreurs détectées.
+
+---
+
+# 1. RÈGLES DE TRAVAIL
+
+Avant toute modification :
+
+1. Inspecte intégralement le workspace et identifie les fichiers, dossiers, dépendances et fonctionnalités déjà présents.
+2. Vérifie si un projet existe déjà. S'il existe, conserve son architecture et ses conventions lorsqu'elles sont compatibles avec cette mission.
+3. Ne supprime, ne remplace et ne réécris aucun fichier existant sans avoir vérifié son rôle.
+4. Si le workspace est vide, initialise une architecture propre.
+5. Utilise TypeScript pour l'ensemble du code applicatif, côté frontend comme backend. Active `strict: true` dans les configurations TypeScript.
+6. N'utilise pas `any` pour contourner les problèmes de typage. Préfère des types explicites, des interfaces et des schémas de validation.
+7. Ne laisse pas de fonctionnalités essentielles sous forme de TODO, de pseudo-code ou de simples placeholders.
+8. Ne t'arrête pas après avoir présenté un plan : passe effectivement à l'implémentation.
+
+En cas de difficulté technique, recherche une solution compatible avec le périmètre du projet plutôt que de supprimer une fonctionnalité importante.
+
+---
+
+# 2. STACK TECHNIQUE
+
+Si aucune technologie n'est déjà imposée par le workspace, utilise :
+
+**Backend**
+- Node.js
+- TypeScript strict
+- Fastify
+- SQLite avec `better-sqlite3`
+- Zod pour la validation des données
+- `crypto` de Node.js pour les UUID et les empreintes SHA-256
+
+**Frontend**
+- React
+- Vite
+- TypeScript strict
+- CSS moderne ou Tailwind CSS si cela simplifie réellement le développement
+- React Router pour la navigation si nécessaire
+
+**Tests**
+- Vitest
+- Tests d'intégration des routes Fastify
+- Tests d'intégrité SQLite
+- Tests des règles de sécurité et des transitions d'état
+
+Évite les architectures inutilement complexes. Pour ce prototype, privilégie une application modulaire, lisible, maintenable et facile à exécuter localement.
+
+N'introduis pas d'ORM lourd : les requêtes SQL doivent rester explicites et paramétrées, notamment pour maîtriser les clés étrangères composites et les transactions `BEGIN IMMEDIATE`.
+
+---
+
+# 3. OBJECTIF FONCTIONNEL
+
+L'application doit permettre de créer et gérer des environnements bancaires entièrement synthétiques et isolés logiquement par `env_id`.
+
+L'utilisateur doit pouvoir :
+
+1. Créer ou sélectionner un environnement de simulation.
+2. Consulter ses comptes, employés, appareils et sessions fictifs.
+3. Lancer des scénarios d'attaque ATO et Insider Threat.
+4. Déclencher manuellement des événements de simulation.
+5. Faire analyser les événements par un adaptateur d'agent.
+6. Obtenir des propositions d'action.
+7. Faire examiner et valider ces propositions par un analyste.
+8. Exécuter les actions autorisées via un Executor contrôlé.
+9. Consulter le journal d'audit.
+10. Vérifier l'intégrité de la chaîne SHA-256.
+11. Réinitialiser un environnement sans effacer son historique d'audit.
+
+Le système doit fonctionner indépendamment des agents IA des autres développeurs.
+
+**Aucun accès à une véritable banque, aucun transfert réel, aucune cible externe et aucune action sur un système de production ne doivent être possibles.**
+
+Tous les comptes, transactions, événements, appareils et identités utilisés dans le prototype sont fictifs.
+
+---
+
+# 4. ARCHITECTURE DU PROJET
+
+Organise le code en modules clairement séparés.
+
+Architecture indicative, à adapter au workspace si nécessaire :
+
+```text
+bankshield-ai/
+│
+├── src/
+│   ├── server/
+│   │   ├── app.ts
+│   │   ├── server.ts
+│   │   │
+│   │   ├── config/
+│   │   │   └── env.ts
+│   │   │
+│   │   ├── database/
+│   │   │   ├── connection.ts
+│   │   │   ├── migrations/
+│   │   │   ├── seed.ts
+│   │   │   └── repositories/
+│   │   │
+│   │   ├── modules/
+│   │   │   ├── environments/
+│   │   │   ├── accounts/
+│   │   │   ├── devices/
+│   │   │   ├── sessions/
+│   │   │   ├── transactions/
+│   │   │   ├── employees/
+│   │   │   ├── security-gateway/
+│   │   │   ├── scenarios/
+│   │   │   ├── agents/
+│   │   │   ├── policy-engine/
+│   │   │   ├── proposals/
+│   │   │   ├── human-decision/
+│   │   │   ├── executor/
+│   │   │   └── audit/
+│   │   │
+│   │   ├── shared/
+│   │   │   ├── types/
+│   │   │   ├── schemas/
+│   │   │   ├── errors/
+│   │   │   └── utils/
+│   │   │
+│   │   └── tests/
+│   │
+│   └── client/
+│       ├── main.tsx
+│       ├── App.tsx
+│       ├── components/
+│       ├── pages/
+│       ├── services/
+│       ├── hooks/
+│       ├── types/
+│       └── styles/
+│
+├── data/
+├── docs/
+├── .env.example
+├── package.json
+└── tsconfig.json
+```
+
+Les noms et l'organisation peuvent être ajustés, mais les responsabilités doivent rester distinctes.
+
+Le frontend ne doit jamais accéder directement à SQLite. Toutes les opérations passent par l'API backend.
+
+---
+
+# 5. BASE DE DONNÉES SQLITE
+
+Implémente les 11 entités prévues dans la spécification.
+
+### Tables métier
+
+1. `environnement`
+2. `compte_simule`
+3. `employe_simule`
+4. `appareil`
+5. `session_ussd`
+6. `transaction_simulee`
+7. `evenement_attaque`
+8. `rate_limit_state`
+9. `proposition_action`
+10. `decision_humaine`
+11. `audit_log`
+
+Respecte les champs, types, valeurs autorisées, contraintes `CHECK`, clés étrangères et relations présentés dans `SANDBOX_SPEC v2`.
+
+### Règles obligatoires
+
+- Toutes les données métier doivent être rattachées à un `env_id`.
+- Utilise les clés étrangères composites pour empêcher les références entre environnements.
+- Active `PRAGMA foreign_keys = ON` sur chaque connexion SQLite.
+- Configure SQLite avec WAL, `busy_timeout = 5000` et `synchronous = NORMAL`.
+- Les opérations critiques utilisent `BEGIN IMMEDIATE`.
+- Toutes les requêtes SQL doivent être paramétrées.
+- Les migrations doivent être versionnées et exécutables de manière reproductible.
+
+Respecte particulièrement ces deux règles :
+
+**APPAREIL :**
+- `is_bound = 0` implique `bound_account_id IS NULL`.
+- `is_bound = 1` implique une référence vers un compte du même environnement.
+
+**TRANSACTION :**
+- Un transfert interne utilise `beneficiary_account_id`.
+- Le bénéficiaire doit appartenir au même environnement.
+- Un compte ne peut pas être son propre bénéficiaire.
+- Un transfert externe fictif utilise uniquement `beneficiary_masked`.
+- Le débit et le crédit d'un transfert interne doivent être atomiques.
+
+Les soldes ne doivent être modifiés qu'au moment de la transition vers `SETTLED`. Une erreur d'exécution ne doit jamais produire un débit sans crédit correspondant.
+
+### Réinitialisation d'environnement
+
+Implémente un véritable mécanisme de reset transactionnel.
+
+Respecte l'ordre de purge :
+
+1. `decision_humaine`
+2. `proposition_action`
+3. `evenement_attaque`
+4. `transaction_simulee`
+5. `session_ussd`
+6. `appareil`
+7. `compte_simule`
+8. `employe_simule`
+9. `rate_limit_state`
+
+Ne supprime jamais les entrées de `audit_log`.
+
+À chaque reset :
+- incrémente `current_epoch` ;
+- enregistre une entrée `ENV_RESET` dans l'audit ;
+- conserve l'historique des epochs précédents ;
+- recrée les données synthétiques de l'environnement.
+
+L'ensemble doit être effectué dans une transaction cohérente.
+
+---
+
+# 6. SECURITY GATEWAY
+
+Développe un module centralisé chargé de recevoir et normaliser les événements.
+
+Il doit gérer les canaux :
+
+- `LOGIN`
+- `USSD`
+- `TRANSFER`
+- `BACKOFFICE`
+
+Les routes HTTP utilisent les chemins minuscules correspondants :
+
+- `/ingress/login`
+- `/ingress/ussd`
+- `/ingress/transfer`
+- `/ingress/backoffice`
+
+### Contrôles serveur obligatoires
+
+Avant toute opération sensible sur un environnement :
+
+1. Vérifier l'existence de `env_id`.
+2. Vérifier que `status = ACTIVE`.
+3. Vérifier en base que `is_test_env = 1`.
+4. Vérifier que `env_type` appartient aux valeurs autorisées.
+5. Vérifier que l'action demandée appartient à l'allowlist.
+6. Vérifier que la cible appartient au même `env_id`.
+7. Refuser toute cible externe réelle.
+
+Ne fais jamais confiance à un champ `is_test_env` envoyé par le frontend.
+
+L'API ne doit jamais permettre au client de rendre un environnement réel en envoyant un simple booléen.
+
+### Autres protections
+
+- JSON limité à 16 Ko.
+- `untrusted_text` limité à 1 000 caractères.
+- `burst_count` limité à 1–50.
+- Rate limiting persistant et isolé par environnement.
+- Codes HTTP cohérents : 400, 401, 403, 404, 409, 413, 429 et 500 selon les cas.
+- Protection contre les injections SQL.
+- Protection contre les injections HTML et XSS.
+- Aucun champ fourni par l'utilisateur ne doit servir à construire une URL ou un hôte externe.
+
+La valeur `source_ip_masked` des événements simulés doit rester fictive. Ne la présente jamais comme une preuve de l'adresse réseau réelle de l'utilisateur.
+
+---
+
+# 7. ADAPTATEUR DES AGENTS IA
+
+Implémente le contrat commun suivant :
+
+`BlueAgentAdapter.evaluate(normalizedEvent) -> AgentSuggestion`
+
+La suggestion doit contenir :
+
+- `agent_actor_id`
+- `proposed_action`
+- `ai_risk_score`
+- `ai_rationale`
+
+Les agents possibles sont :
+
+- `agent_1_ato`
+- `agent_2_insider`
+- `agent_3_risk`
+- `agent_4_response`
+
+### Mode de développement
+
+Implémente un `StubAgentAdapter` déterministe qui fonctionne sans connexion externe.
+
+Il doit permettre de tester toute la chaîne de traitement dès le départ.
+
+Prépare le contrat permettant de brancher ultérieurement les véritables agents IA, mais ne rends pas leur disponibilité obligatoire.
+
+Si un adaptateur externe est ajouté ultérieurement :
+- utilise une configuration serveur contrôlée ;
+- impose un timeout de 3 à 5 secondes ;
+- valide strictement le JSON reçu ;
+- prévois un fallback local ;
+- n'accepte jamais une URL de destination provenant d'un événement utilisateur.
+
+**Règle de sécurité fondamentale : l'agent ne modifie jamais directement la base de données.**
+
+Le texte `untrusted_text` doit être isolé des instructions système. Pour le MVP, ne l'envoie pas au stub ni à un prompt d'agent. Le signal `prompt_injection_signal` peut être transmis séparément comme donnée structurée.
+
+`ai_rationale` est une explication non normative. Elle doit être affichée comme du texte, jamais interprétée comme une instruction.
+
+---
+
+# 8. POLICY ENGINE
+
+Le Policy Engine constitue l'autorité décisionnelle déterministe du système.
+
+Il doit vérifier simultanément :
+
+1. La compatibilité de l'action avec le mode d'exécution.
+2. La compatibilité de l'action avec le type de cible.
+3. L'appartenance de la cible à l'environnement.
+4. La validité de l'epoch.
+5. Les conditions métier.
+6. Le rôle de l'analyste lorsque nécessaire.
+
+### Modes d'exécution
+
+`OBSERVE_ONLY`
+- L'analyse est enregistrée.
+- Aucune action n'est exécutée.
+- `proposal_status = OBSERVED_ONLY`.
+- `execution_status = NOT_APPLICABLE`.
+
+`APPROVAL_REQUIRED`
+- Toute action nécessitant une intervention est soumise à validation humaine.
+- Une proposition en attente possède `proposal_status = PENDING` et `execution_status = PENDING_EXEC`.
+
+`AUTO_SAFE`
+- Limité à `ALLOW` et `QUARANTINE`.
+- Toute action hors de cette liste doit être soumise à validation humaine ou refusée selon la politique applicable.
+
+Par prudence, une transaction financière ne doit jamais être réglée automatiquement sans validation humaine dans le MVP. Une autorisation `ALLOW` ne doit pas provoquer un débit/crédit non validé.
+
+### Matrice ACTION × TARGET
+
+Respecte exactement les compatibilités de la spécification :
+
+| Action | Cible | Comportement |
+|---|---|---|
+| ALLOW | ACCOUNT | Conditionnelle, ADMIN |
+| ALLOW | TRANSACTION | CLEARED / SETTLED selon le cycle de vie |
+| ALLOW | SESSION_USSD | Conditionnelle |
+| ALLOW | DEVICE | Conditionnelle |
+| ALLOW | STAFF | Conditionnelle, ADMIN |
+| QUARANTINE | ACCOUNT | RESTRICTED |
+| QUARANTINE | TRANSACTION | ON_HOLD |
+| QUARANTINE | SESSION_USSD | QUARANTINED |
+| QUARANTINE | DEVICE | QUARANTINED |
+| QUARANTINE | STAFF | RESTRICTED |
+| STEP_UP_AUTH | TRANSACTION | AWAITING_STEP_UP |
+| STEP_UP_AUTH | SESSION_USSD | AWAITING_STEP_UP |
+| BLOCK | ACCOUNT | FROZEN |
+| BLOCK | TRANSACTION | BLOCKED |
+| BLOCK | SESSION_USSD | TERMINATED |
+| BLOCK | DEVICE | BLOCKED |
+| BLOCK | STAFF | SUSPENDED, réauthentification analyste obligatoire |
+
+Les autres combinaisons doivent être refusées.
+
+### Scores de risque
+
+Distingue strictement :
+
+- `ai_risk_score` : estimation indicative de l'agent.
+- `deterministic_risk_score` : score calculé par le Policy Engine.
+- `risk_score` : score retenu par le Policy Engine.
+
+Pour le MVP, le score IA ne doit jamais pouvoir écraser ou diminuer une règle déterministe. Ne crée pas une formule arbitraire de fusion des scores sans la documenter et la tester. Le résultat retenu doit rester sous l'autorité du moteur déterministe.
+
+---
+
+# 9. PROPOSITIONS, VALIDATION HUMAINE ET EXÉCUTION
+
+Sépare impérativement les trois axes :
+
+### proposal_status
+- `PENDING`
+- `DECIDED`
+- `AUTO_COMMITTED`
+- `OBSERVED_ONLY`
+- `EXPIRED`
+- `CANCELLED`
+
+### decision_type
+- `APPROVE`
+- `REJECT`
+- `OVERRIDE`
+
+### execution_status
+- `NOT_APPLICABLE`
+- `PENDING_EXEC`
+- `EXECUTED`
+- `EXECUTION_FAILED`
+- `SKIPPED`
+
+Une décision humaine approuvée peut échouer lors de l'exécution. Dans ce cas, conserve la décision humaine et indique `EXECUTION_FAILED`.
+
+### Réauthentification
+
+Distingue :
+
+- `analyst_reauth_method`
+- `customer_challenge_method`
+
+Valeurs possibles :
+
+- `NONE`
+- `OTP_MOCK`
+- `PASSKEY_MOCK`
+
+Ces mécanismes sont des simulations de démonstration. Ne prétends pas implémenter une authentification passkey réelle.
+
+Pour toute action `BLOCK` et toute action critique nécessitant une réauthentification, applique les exigences de contrôle du Policy Engine. Adopte une politique stricte pour le MVP.
+
+### Idempotence
+
+Le système doit empêcher :
+- les doubles validations ;
+- les doubles exécutions ;
+- les validations d'une proposition déjà clôturée.
+
+Utilise `Idempotency-Key` lorsque pertinent et les contraintes d'unicité de SQLite.
+
+Le processus de décision et d'exécution doit être cohérent. Une erreur métier de l'Executor doit être enregistrée comme `EXECUTION_FAILED` sans effacer la décision. Toute opération doit rester locale et sans effet externe.
+
+---
+
+# 10. INTÉGRITÉ DU PROPOSAL_HASH
+
+Implémente le calcul de `proposal_hash` par SHA-256.
+
+Il doit porter exactement sur les 13 champs définis dans la spécification :
+
+- `env_epoch`
+- `env_id`
+- `event_id`
+- `execution_mode_snapshot`
+- `expires_at`
+- `facts_json`
+- `policy_version`
+- `proposal_id`
+- `proposed_action`
+- `risk_score`
+- `target_id`
+- `target_type`
+- `triggered_rules`
+
+### Canonicalisation
+
+- JSON encodé en UTF-8.
+- Clés triées récursivement.
+- `facts_json` normalisé.
+- `triggered_rules` triées et dédupliquées.
+- `untrusted_text` et `ai_rationale` exclus.
+
+Le hash doit être recalculé côté serveur au moment de la décision, dans une transaction `BEGIN IMMEDIATE`.
+
+Ne fais jamais confiance à un hash fourni par le frontend.
+
+Gère notamment les erreurs :
+- `STALE_EPOCH_PROPOSAL`
+- `PROPOSAL_EXPIRED`
+- `PROPOSAL_ALREADY_CLOSED`
+- `PROPOSAL_INTEGRITY_ERROR`
+- `PROPOSAL_STALE_VIEW`
+
+Utilise des réponses HTTP 409 pour les conflits concernés.
+
+---
+
+# 11. AUDIT LOGGER
+
+Implémente une chaîne d'audit SHA-256 indépendante par `env_id`.
+
+Chaque entrée doit contenir :
+- `log_id`
+- `env_id`
+- `env_epoch`
+- `chain_seq`
+- `logged_at`
+- `actor_type`
+- `actor_id`
+- `action_code`
+- `subject_type`
+- `subject_id`
+- `redacted_target`
+- `payload_summary_json`
+- `prev_hash`
+- `entry_hash`
+
+Pour la première entrée :
+`prev_hash = "0" répété 64 fois`.
+
+Chaque entrée suivante doit référencer le hash précédent.
+
+Implémente :
+- l'ajout d'entrées ;
+- la vérification complète de la chaîne ;
+- la détection de toute altération ;
+- la consultation paginée ;
+- l'export JSON ou CSV.
+
+L'audit doit rester présent après un reset.
+
+Attention : présente le mécanisme comme un journal à altération détectable (`tamper-evident`), et non comme un stockage immuable WORM.
+
+---
+
+# 12. API REST À IMPLÉMENTER
+
+Implémente les 14 endpoints suivants :
+
+| Méthode | Endpoint |
+|---|---|
+| GET | `/api/envs` |
+| POST | `/api/envs` |
+| GET | `/api/envs/:env_id` |
+| PATCH | `/api/envs/:env_id/mode` |
+| POST | `/api/envs/:env_id/reset` |
+| POST | `/api/envs/:env_id/ingress/:channel` |
+| GET | `/api/scenarios` |
+| POST | `/api/envs/:env_id/red/run` |
+| GET | `/api/envs/:env_id/proposals` |
+| GET | `/api/envs/:env_id/proposals/:proposal_id` |
+| POST | `/api/envs/:env_id/proposals/:proposal_id/decide` |
+| GET | `/api/envs/:env_id/audit` |
+| GET | `/api/envs/:env_id/audit/verify` |
+| GET | `/api/envs/:env_id/audit/export` |
+
+Pour chaque route :
+- crée un schéma Zod ;
+- valide les paramètres, query strings et corps JSON ;
+- utilise des réponses cohérentes ;
+- gère explicitement les erreurs ;
+- vérifie le contexte de l'environnement ;
+- ajoute les événements d'audit appropriés.
+
+Les routes doivent appeler les modules métier et ne doivent pas contenir toute la logique directement dans les handlers Fastify.
+
+Pour l'authentification de démonstration, applique un mode local limité à `127.0.0.1` et un mécanisme Bearer configurable pour les environnements hors développement. Aucun secret ne doit être codé en dur ni exposé dans le frontend.
+
+---
+
+# 13. SCÉNARIOS DE SIMULATION
+
+Implémente les quatre scénarios de démonstration prévus :
+
+### 1. `ato_sim_swap_injection`
+
+Scénario ATO critique :
+- appareil non lié ;
+- changement de SIM ;
+- géolocalisation inhabituelle ;
+- rafale USSD ;
+- signal d'injection de prompt.
+
+Résultat attendu : risque élevé et proposition `QUARANTINE` ou `BLOCK`, selon les règles déterministes.
+
+### 2. `ato_step_up_anomaly`
+
+Scénario ATO modéré :
+- montant supérieur à trois fois le montant moyen habituel ;
+- ou géolocalisation inhabituelle.
+
+Résultat attendu : proposition `STEP_UP_AUTH` sur une cible compatible, avec challenge client simulé.
+
+### 3. `insider_privilege_abuse`
+
+Scénario Insider Threat :
+- employé de rôle `SUPPORT` ;
+- tentative fictive de consultation massive ou de déblocage frauduleux ;
+- canal `BACKOFFICE`.
+
+Résultat attendu : proposition `QUARANTINE` ou `BLOCK` sur `STAFF`, selon les règles métier et les privilèges.
+
+### 4. `legit_false_positive`
+
+Scénario client légitime :
+- appareil lié ;
+- géolocalisation cohérente ;
+- activité normale.
+
+Résultat attendu : démonstration d'un événement légitime, avec possibilité de `ALLOW` ou de rejet humain d'une proposition injustifiée.
+
+Les scénarios doivent être reproductibles et ne jamais utiliser de vraies données bancaires.
+
+---
+
+# 14. INTERFACE UTILISATEUR
+
+Développe une véritable interface web fonctionnelle, pas une simple maquette.
+
+L'identité visuelle doit être sobre, professionnelle et adaptée à une plateforme de cybersécurité bancaire.
+
+Prévois un dashboard principal avec navigation latérale, indicateurs synthétiques et accès aux cinq écrans suivants.
+
+### ÉCRAN 1 — Gestion des environnements
+
+Fonctionnalités :
+- liste des environnements ;
+- création d'un environnement ;
+- sélection d'un environnement ;
+- affichage du type ;
+- affichage du mode IA ;
+- affichage de l'epoch ;
+- état de l'environnement ;
+- modification du mode d'exécution ;
+- réinitialisation avec confirmation.
+
+### ÉCRAN 2 — Simulations et attaques
+
+Fonctionnalités :
+- liste des scénarios ;
+- lancement d'un scénario ;
+- sélection du canal ;
+- formulaire de tir manuel ;
+- affichage de l'événement produit ;
+- affichage de la réponse du Gateway ;
+- affichage des codes HTTP ;
+- historique des simulations.
+
+Les formulaires doivent être validés côté client et côté serveur.
+
+### ÉCRAN 3 — File des propositions
+
+Fonctionnalités :
+- liste des propositions ;
+- filtres par état, risque, action et type de cible ;
+- détails d'une proposition ;
+- score IA ;
+- score déterministe ;
+- règles déclenchées ;
+- facts structurés ;
+- expiration ;
+- état d'exécution.
+
+Les propositions doivent clairement distinguer les recommandations IA des décisions du Policy Engine.
+
+### ÉCRAN 4 — Validation humaine
+
+Fonctionnalités :
+- visualisation détaillée de la proposition ;
+- affichage du `proposal_hash` ;
+- affichage des règles ayant conduit à la proposition ;
+- choix `APPROVE`, `REJECT` ou `OVERRIDE` ;
+- justification obligatoire lorsque nécessaire ;
+- sélection de la réauthentification simulée ;
+- distinction entre challenge client et réauthentification analyste ;
+- résultat de l'exécution.
+
+Désactive les actions incompatibles avec les règles métier.
+
+### ÉCRAN 5 — Événements et audit
+
+Fonctionnalités :
+- historique des événements ;
+- filtres par environnement, epoch, canal et date ;
+- journal d'audit ;
+- affichage des acteurs ;
+- affichage des actions ;
+- état de vérification de la chaîne ;
+- détail d'une entrée ;
+- export JSON/CSV.
+
+L'interface doit afficher clairement si la chaîne est valide ou si une altération a été détectée.
+
+### Exigences UI
+
+- Interface responsive.
+- Navigation fonctionnelle.
+- Chargement et erreurs gérés proprement.
+- États vides compréhensibles.
+- Confirmations pour les opérations destructrices.
+- Affichage des données réelles retournées par l'API.
+- Pas de fausses statistiques statiques présentées comme des données réelles.
+- Aucun `dangerouslySetInnerHTML` pour afficher du contenu utilisateur.
+
+L'application doit être utilisable pendant une démonstration devant un jury.
+
+---
+
+# 15. DONNÉES DE DÉMONSTRATION
+
+Crée un système de seed permettant d'initialiser des données fictives.
+
+Prévois au minimum :
+- un environnement `TARGET_SIM` ;
+- un environnement `SANDBOX_LAB` ;
+- plusieurs comptes simulés ;
+- plusieurs employés simulés ;
+- plusieurs appareils ;
+- des sessions USSD ;
+- des transactions ;
+- des données adaptées aux quatre scénarios.
+
+Les données doivent être cohérentes entre elles et respecter les contraintes de clés étrangères.
+
+Le seed doit être reproductible et ne pas créer de doublons à chaque redémarrage.
+
+---
+
+# 16. TESTS OBLIGATOIRES
+
+Ne considère pas le développement terminé tant que les tests essentiels n'ont pas été exécutés.
+
+Implémente notamment les tests suivants :
+
+**Isolation**
+- Une référence vers un compte de `env_B` depuis `env_A` doit échouer.
+- Une proposition ne peut cibler une ressource d'un autre environnement.
+- Les compteurs de rate limiting sont isolés par `env_id`.
+
+**Sécurité**
+- Un environnement avec `is_test_env = 0` bloque les opérations sensibles.
+- La valeur `is_test_env` envoyée par le client ne peut jamais contourner le contrôle serveur.
+- Une entrée contenant une injection SQL ne modifie pas la base de données.
+- Un texte malveillant ne devient jamais une instruction système.
+- Le contenu utilisateur est affiché sans exécution HTML.
+
+**Rate limiting**
+- Un dépassement de la limite configurée doit produire un véritable HTTP 429.
+- Le compteur doit être persistant et propre à l'environnement.
+
+**Human-in-the-Loop**
+- Une double approbation ne déclenche qu'une seule décision et une seule exécution.
+- Une proposition clôturée ne peut plus être exécutée.
+- Un hash incorrect bloque la décision.
+- Une proposition d'un ancien epoch ne peut plus être exécutée.
+
+**Transactions**
+- Le débit et le crédit d'un transfert interne sont atomiques.
+- Un solde insuffisant bloque le règlement.
+- Une erreur d'exécution conserve la décision humaine et enregistre `EXECUTION_FAILED`.
+- Aucune transaction réelle ou externe n'est possible.
+
+**Audit**
+- Une chaîne fraîche doit être valide.
+- La modification artificielle d'une entrée doit être détectée.
+- Un reset doit incrémenter l'epoch.
+- Le reset ne doit pas effacer les anciennes entrées d'audit.
+
+**États**
+- `OBSERVE_ONLY` ne déclenche aucune exécution.
+- `AUTO_SAFE` respecte strictement les actions autorisées.
+- La matrice ACTION × TARGET est respectée.
+
+---
+
+# 17. CONFIGURATION ET EXÉCUTION
+
+Crée les fichiers nécessaires pour faciliter le lancement du projet.
+
+Prévois notamment :
+- `.env.example`
+- configuration TypeScript stricte ;
+- scripts npm ;
+- migrations SQLite ;
+- seed ;
+- commandes de développement ;
+- commandes de build ;
+- commandes de tests.
+
+Les scripts attendus doivent être simples, par exemple :
+
+```bash
+npm install
+npm run dev
+npm run build
+npm run test
+npm run db:migrate
+npm run db:seed
+```
+
+Adapte-les à l'architecture réelle du projet et documente leur utilisation dans un `README.md`.
+
+Le frontend doit pouvoir communiquer avec le backend via un proxy Vite en développement.
+
+En production, refuse de démarrer avec une configuration d'authentification insuffisante. Ne laisse aucun secret dans le code source.
+
+---
+
+# 18. ORDRE D'IMPLÉMENTATION
+
+Travaille dans cet ordre pour éviter de construire une interface qui ne correspond pas au backend :
+
+**PHASE 1 — Fondations**
+- Inspection du workspace.
+- Initialisation TypeScript.
+- Installation des dépendances.
+- Architecture.
+- Configuration SQLite.
+
+**PHASE 2 — Base de données**
+- Création des 11 tables.
+- Migrations.
+- Contraintes d'intégrité.
+- Seed.
+- Tests des clés étrangères.
+
+**PHASE 3 — Moteur métier**
+- Environment Factory.
+- Security Gateway.
+- Rate limiter.
+- Stub Agent Adapter.
+- Policy Engine.
+- Proposal Hash.
+- Human-in-the-Loop.
+- Executor.
+- Audit Logger.
+- Reset.
+
+**PHASE 4 — API REST**
+- Implémentation des 14 endpoints.
+- Validation Zod.
+- Gestion des erreurs.
+- Tests d'intégration.
+
+**PHASE 5 — Frontend**
+- Dashboard.
+- Gestion des environnements.
+- Simulations.
+- Propositions.
+- Validation humaine.
+- Audit.
+
+**PHASE 6 — Validation finale**
+- Exécution des tests.
+- Build frontend et backend.
+- Correction des erreurs.
+- Vérification du parcours de démonstration.
+- Documentation.
+
+Tu peux ajuster cet ordre si une dépendance technique l'exige, mais ne sacrifie pas les tests ni les contrôles de sécurité.
+
+---
+
+# 19. PARCOURS DE DÉMONSTRATION FINAL
+
+Le prototype doit permettre de réaliser ce parcours complet sans manipulation directe de SQLite :
+
+1. Ouvrir le dashboard.
+2. Sélectionner un environnement de simulation.
+3. Choisir un scénario ATO critique.
+4. Lancer la simulation.
+5. Montrer l'événement intercepté par le Security Gateway.
+6. Montrer l'analyse du Stub Agent.
+7. Montrer l'évaluation du Policy Engine.
+8. Afficher la proposition générée.
+9. Ouvrir la proposition dans la file de validation.
+10. Effectuer une validation humaine.
+11. Montrer l'action exécutée ou son échec contrôlé.
+12. Consulter l'entrée correspondante dans l'audit.
+13. Vérifier l'intégrité de la chaîne.
+14. Réinitialiser l'environnement.
+15. Montrer que l'epoch a changé et que l'audit précédent est toujours conservé.
+
+Le même parcours doit être possible avec le scénario Insider Threat.
+
+---
+
+# 20. LIVRABLES ET COMPTE RENDU FINAL
+
+À la fin du travail, fournis un compte rendu précis indiquant :
+
+1. L'architecture réellement créée.
+2. Les technologies utilisées.
+3. Les modules effectivement implémentés.
+4. Les 11 tables créées.
+5. Les 14 endpoints disponibles.
+6. Les 5 écrans fonctionnels.
+7. Les tests exécutés et leurs résultats réels.
+8. Les éventuelles fonctionnalités inachevées.
+9. Les commandes exactes pour lancer le projet.
+10. Les éventuelles décisions techniques prises lorsque la spécification ne tranchait pas un point.
+
+Ne prétends jamais qu'une fonctionnalité est terminée si elle n'a pas été implémentée et testée.
+
+**PRIORITÉ ABSOLUE :** obtenir un prototype fonctionnel, cohérent, sécurisé et démontrable dans le temps disponible du hackathon. Il vaut mieux un parcours complet réellement opérationnel qu'une multitude de modules superficiels.
+
+Commence maintenant par inspecter le workspace, puis réalise l'implémentation directement.

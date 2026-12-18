@@ -1,0 +1,492 @@
+================================================================================
+CONTEXTE GLOBAL & SPECIFICATION DE REFERENCE — SANDBOX_SPEC v2 (BANKSHIELD AI)
+Hackathon Rawbank x UPC — CRIAGI I Rawbank, édition 2 (18–19 décembre 2026)
+================================================================================
+
+1. CONTEXTE DU HACKATHON & CADRAGE DU PROJET (BANKSHIELD AI)
+--------------------------------------------------------------------------------
+- Nom de la plateforme : **BankShield AI** — Plateforme agentique de cyber-résilience bancaire
+- Thème officiel : « IA agentique au service de la cyber-résilience bancaire »
+- Accroche : « Des agents intelligents pour attaquer, défendre et protéger nos banques »
+- Priorités métier Rawbank (grille 100 pts) :
+  * Pertinence du problème et impact métier (20 pts) : inclusion financière, digitalisation, data, sécurité, USSD.
+  * Qualité technique et robustesse du prototype (25 pts) : architecture logique et modulaire, sécurité, performance, UX, tests réussis.
+  * Faisabilité et intégrabilité (15 pts) : API, BDD, authentification, compatibilité.
+  * Viabilité économique et modèle d'affaires (15 pts).
+  * Innovation et originalité (10 pts).
+  * Qualité du pitch et de la démonstration (10 pts).
+  * Travail d'équipe et gestion du projet (5 pts).
+
+- Les 2 problématiques prioritaires adressées :
+  A. **Prise de contrôle de compte (Account Takeover — ATO)** :
+     Vol d'identifiants, SIM swapping, vol d'OTP, connexions inhabituelles, transactions frauduleuses (signaux : géolocalisation simulée `geo_country`, écart de flux transactionnel `avg_tx_amount_minor`, liaison d'appareil `is_bound`, rafales USSD).
+     -> Réponse graduée : risque moyen => `STEP_UP_AUTH` (challenge client simulé) ; risque critique => `QUARANTINE` / `BLOCK` (+ validation humaine).
+  B. **Abus de privilèges et fraude interne (Insider Threat)** :
+     Accès massif non autorisé aux données clients, modifications/déblocages frauduleux de transactions, abus de privilèges administrateurs, complicité interne (canal `BACKOFFICE`, cible `STAFF`).
+
+- Architecture multi-agents de BankShield AI (4 agents + Tableau de bord central) :
+  * `agent_1_ato`      : Surveillance des comptes (connexions & transactions inhabituelles — ATO).
+  * `agent_2_insider`  : Surveillance des employés (abus de privilèges & comportements suspects).
+  * `agent_3_risk`     : Analyse des risques (corrélation des alertes & évaluation indicative).
+  * `agent_4_response` : Réponse aux incidents (alerte, proposition d'action, demande de validation humaine).
+  -> REGLE D'OR : L'Agent 4 ne modifie jamais la BDD en direct. Toute action passe par le **Policy Engine**, le **Human-in-the-Loop** (`proposal_hash`) et l'**Executor** borné.
+  -> Les 4 agents sont tracés dans `audit_log` via `actor_id` (`agent_1_ato`, `agent_2_insider`, `agent_3_risk`, `agent_4_response`).
+
+- Rôle attribué : **Sécurité (x2 développeurs)**
+  3 livrables explicites :
+  1. Les scénarios d'attaque (ATO + Insider Threat + Faux positif + Tir manuel en local/sandbox).
+  2. Les règles de blocage / garde-fous (Security Gateway, Policy Engine, masquage PII, anti-injection).
+  3. Le journal d'audit (chaînage SHA-256 à altération détectable + vérification + export).
+
+- Note sur le "MAC tracking" (rejeté sous ce nom) :
+  L'adresse MAC n'est pas visible côté backend sur Internet / 4G / USSD et est falsifiable. On utilise à la place **Device Binding / Device Trust** (`device_id`, `is_bound`, `sim_changed_at`, `trust_status`).
+
+- Note sur l'anti-injection de prompt et le Passkey :
+  Un passkey prouve QUI valide la décision (analyste), pas d'où vient une instruction cachée dans un texte. On empile donc : séparation stricte données != instructions (`untrusted_text` isolé), masquage PII, validation de schéma, moteur de règles déterministe hors LLM, outils bornés, et ré-authentification simulée (`analyst_reauth_method`) sur les actions critiques.
+
+
+2. PRESENTATION & PERIMETRE DU SOUS-SYSTEME « FABRIQUE D'ENVIRONNEMENTS & SANDBOX »
+--------------------------------------------------------------------------------
+- Objectif :
+  Fournir des mini-environnements bancaires synthétiques isolés logiquement (`env_id`) dans une base SQLite unique afin de rejouer des attaques applicatives locales (ATO & Insider Threat, scénarios automatisés et tirs manuels), d'éprouver les garde-fous partagés et de démontrer un workflow Human-in-the-Loop complet sans toucher à une cible externe réelle.
+- Principes conservés :
+  * Isolation logique des données métier et compteurs par `env_id` dans SQLite (WAL, `foreign_keys=ON`).
+  * Mutualisation de Security Gateway, Policy Engine et Audit Logger (les mêmes règles s'appliquent à `TARGET_SIM` et `SANDBOX_LAB`).
+  * 3 modes d'exécution par environnement : `OBSERVE_ONLY`, `APPROVAL_REQUIRED`, `AUTO_SAFE` (limité en MVP à `ALLOW` et `QUARANTINE`).
+  * Validation humaine : `APPROVE`, `REJECT`, `OVERRIDE` (l'IA ne s'accorde jamais elle-même d'autorisations).
+  * Tir manuel borné + scénarios automatisés.
+  * Chaînage SHA-256 à altération détectable (`prev_hash` / `entry_hash`), conservé après reset.
+  * Aucune connexion à des cibles externes réelles.
+
+
+3. DEVELOPPEMENT AUTONOME SANS LES AGENTS (PATTERN ADAPTER / STUB)
+--------------------------------------------------------------------------------
+La plateforme Sandbox & Sécurité est 100 % développable, testable et démontrable sans attendre le code des agents de l'équipe IA :
+- Interface unique `BlueAgentAdapter.evaluate(normalized_event) -> AgentSuggestion` :
+  ```json
+  {
+    "agent_actor_id": "agent_1_ato | agent_2_insider | agent_3_risk | agent_4_response",
+    "proposed_action": "ALLOW | QUARANTINE | STEP_UP_AUTH | BLOCK",
+    "ai_risk_score": 0..100,
+    "ai_rationale": "Explication générée (<= 500 car., non normative)"
+  }
+  ```
+- **Mode 1 (`stub_agent` — actif par défaut pendant le dev)** :
+  Stub local déterministe qui simule la sortie des Agents 1 à 4 à partir de `NormalizedEvent` (`channel`, `facts`, `prompt_injection_signal`). Permet de tester toute la chaîne (SQLite, Gateway, Policy Engine, `proposal_hash`, HITL, Audit, UI) dès H1.
+- **Mode 2 (`RealBankShieldAgentAdapter` — branchement final)** :
+  Appel HTTP/fonction vers l'orchestrateur de l'équipe IA avec timeout strict (3–5 s) et validation stricte du JSON retourné. En cas de timeout, panne Wi-Fi ou sortie invalide, repli automatique sur le moteur déterministe du Policy Engine / `stub_agent`.
+
+
+4. MCD CORRIGE (11 ENTITES) & REGLES D'INTEGRITE
+--------------------------------------------------------------------------------
+1. ENVIRONNEMENT (`env_id`, `name`, `env_type`, `is_test_env`, `ai_execution_mode`, `status`, `current_epoch`, `policy_version`, `created_at`, `updated_at`)
+2. COMPTE_SIMULE (`account_id`, `env_id`, `masked_number`, `holder_label`, `balance_minor`, `avg_tx_amount_minor`, `usual_geo_country`, `currency`, `status`, `created_at`, `updated_at`)
+3. EMPLOYE_SIMULE (`staff_id`, `env_id`, `staff_label`, `role`, `status`, `created_at`, `updated_at`)
+   -> Supporte l'axe **Insider Threat** (`Agent 2`) sur le canal `BACKOFFICE` (`role`: `SUPPORT` | `TELLER` | `BACKOFFICE_OP` | `ADMIN` ; `status`: `ACTIVE` | `RESTRICTED` | `SUSPENDED`).
+4. APPAREIL (`device_id`, `env_id`, `bound_account_id?`, `device_label`, `is_bound`, `sim_changed_at?`, `trust_status`, `created_at`)
+   -> Règle : `is_bound = 0` => `bound_account_id IS NULL`. `is_bound = 1` => `bound_account_id` référence un compte du même `env_id`.
+5. SESSION_USSD (`session_id`, `env_id`, `account_id`, `device_id?`, `msisdn_masked`, `state`, `step_count`, `started_at`, `last_activity_at`, `expires_at`)
+6. TRANSACTION_SIMULEE (`transaction_id`, `env_id`, `account_id`, `beneficiary_account_id?`, `session_id?`, `beneficiary_masked`, `amount_minor`, `currency`, `channel`, `status`, `created_at`, `updated_at`)
+   -> Transfert interne : `beneficiary_account_id` non null, même `env_id`, `<> account_id`. Débit + crédit atomiques dans `BEGIN IMMEDIATE` au passage à `SETTLED`.
+   -> Transfert externe fictif : `beneficiary_account_id IS NULL`, représenté uniquement par `beneficiary_masked`.
+7. EVENEMENT_ATTAQUE (`event_id`, `env_id`, `env_epoch`, `source`, `scenario_id?`, `channel`, `primary_target_type?`, `primary_target_id?`, `account_id?`, `staff_id?`, `device_id?`, `session_id?`, `transaction_id?`, `source_ip_masked`, `payload_json`, `untrusted_text?`, `prompt_injection_signal`, `gateway_http_status`, `burst_group_id?`, `burst_index`, `created_at`)
+   -> Cible principale unique (`primary_target_type` / `primary_target_id`) cohérente avec la FK correspondante, tout dans le même `env_id`.
+   -> `source_ip` / `source_ip_masked` dans la simulation est une IP fictive (ne prouve pas l'identité réseau réelle).
+8. RATE_LIMIT_STATE (`env_id`, `bucket_key`, `window_start_utc`, `request_count`, `blocked_count`, `window_seconds`, `max_requests`, `updated_at`)
+9. PROPOSITION_ACTION (`proposal_id`, `env_id`, `env_epoch`, `event_id`, `target_type`, `target_id`, `target_account_id?`, `target_transaction_id?`, `target_session_id?`, `target_device_id?`, `target_staff_id?`, `proposed_action`, `ai_risk_score?`, `deterministic_risk_score`, `risk_score`, `triggered_rules_json`, `facts_json`, `ai_rationale?`, `policy_version`, `execution_mode_snapshot`, `proposal_status`, `execution_status`, `executed_action?`, `execution_error?`, `proposal_hash`, `created_at`, `expires_at`, `closed_at?`)
+10. DECISION_HUMAINE (`decision_id`, `env_id`, `proposal_id`, `analyst_id`, `analyst_role`, `decision_type`, `override_action?`, `reason?`, `analyst_reauth_method`, `customer_challenge_method`, `verified_proposal_hash`, `idempotency_key?`, `decided_at`)
+11. AUDIT_LOG (`log_id`, `env_id`, `env_epoch`, `chain_seq`, `logged_at`, `actor_type`, `actor_id`, `action_code`, `subject_type`, `subject_id`, `redacted_target`, `payload_summary_json`, `prev_hash`, `entry_hash`)
+    -> Pas de FK dure vers les tables purgées lors du reset (`env_epoch` conserve l'historique).
+
+
+5. SCHEMA RELATIONNEL SQLITE (COMPLET & EXPLOITABLE)
+--------------------------------------------------------------------------------
+PRAGMA foreign_keys = ON;
+PRAGMA journal_mode = WAL;
+PRAGMA busy_timeout = 5000;
+PRAGMA synchronous = NORMAL;
+
+CREATE TABLE environnement (
+    env_id             TEXT PRIMARY KEY,
+    name               TEXT NOT NULL,
+    env_type           TEXT NOT NULL CHECK (env_type IN ('TARGET_SIM', 'SANDBOX_LAB')),
+    is_test_env        INTEGER NOT NULL DEFAULT 1 CHECK (is_test_env IN (0, 1)),
+    ai_execution_mode  TEXT NOT NULL DEFAULT 'APPROVAL_REQUIRED'
+                       CHECK (ai_execution_mode IN ('OBSERVE_ONLY', 'APPROVAL_REQUIRED', 'AUTO_SAFE')),
+    status             TEXT NOT NULL DEFAULT 'ACTIVE'
+                       CHECK (status IN ('ACTIVE', 'RESETTING', 'ARCHIVED')),
+    current_epoch      INTEGER NOT NULL DEFAULT 1 CHECK (current_epoch >= 1),
+    policy_version     TEXT NOT NULL DEFAULT '1.0.0',
+    created_at         TEXT NOT NULL,
+    updated_at         TEXT NOT NULL
+);
+
+CREATE TABLE compte_simule (
+    account_id           TEXT PRIMARY KEY,
+    env_id               TEXT NOT NULL,
+    masked_number        TEXT NOT NULL,
+    holder_label         TEXT NOT NULL,
+    balance_minor        INTEGER NOT NULL CHECK (balance_minor >= 0),
+    avg_tx_amount_minor  INTEGER NOT NULL DEFAULT 100000 CHECK (avg_tx_amount_minor >= 0),
+    usual_geo_country    TEXT NOT NULL DEFAULT 'CD',
+    currency             TEXT NOT NULL DEFAULT 'CDF' CHECK (currency IN ('CDF', 'USD')),
+    status               TEXT NOT NULL DEFAULT 'ACTIVE' CHECK (status IN ('ACTIVE', 'RESTRICTED', 'FROZEN')),
+    created_at           TEXT NOT NULL,
+    updated_at           TEXT NOT NULL,
+    UNIQUE (env_id, account_id),
+    FOREIGN KEY (env_id) REFERENCES environnement(env_id) ON DELETE RESTRICT
+);
+
+CREATE TABLE employe_simule (
+    staff_id     TEXT PRIMARY KEY,
+    env_id       TEXT NOT NULL,
+    staff_label  TEXT NOT NULL,
+    role         TEXT NOT NULL CHECK (role IN ('SUPPORT', 'TELLER', 'BACKOFFICE_OP', 'ADMIN')),
+    status       TEXT NOT NULL DEFAULT 'ACTIVE' CHECK (status IN ('ACTIVE', 'RESTRICTED', 'SUSPENDED')),
+    created_at   TEXT NOT NULL,
+    updated_at   TEXT NOT NULL,
+    UNIQUE (env_id, staff_id),
+    FOREIGN KEY (env_id) REFERENCES environnement(env_id) ON DELETE RESTRICT
+);
+
+CREATE TABLE appareil (
+    device_id         TEXT PRIMARY KEY,
+    env_id            TEXT NOT NULL,
+    bound_account_id  TEXT,
+    device_label      TEXT NOT NULL,
+    is_bound          INTEGER NOT NULL DEFAULT 0 CHECK (is_bound IN (0, 1)),
+    sim_changed_at    TEXT,
+    trust_status      TEXT NOT NULL DEFAULT 'UNKNOWN'
+                      CHECK (trust_status IN ('TRUSTED', 'UNKNOWN', 'QUARANTINED', 'BLOCKED')),
+    created_at        TEXT NOT NULL,
+    UNIQUE (env_id, device_id),
+    CHECK (
+        (is_bound = 0 AND bound_account_id IS NULL) OR
+        (is_bound = 1 AND bound_account_id IS NOT NULL)
+    ),
+    FOREIGN KEY (env_id) REFERENCES environnement(env_id) ON DELETE RESTRICT,
+    FOREIGN KEY (env_id, bound_account_id)
+        REFERENCES compte_simule(env_id, account_id) ON DELETE RESTRICT
+);
+
+CREATE TABLE session_ussd (
+    session_id        TEXT PRIMARY KEY,
+    env_id            TEXT NOT NULL,
+    account_id        TEXT NOT NULL,
+    device_id         TEXT,
+    msisdn_masked     TEXT NOT NULL,
+    state             TEXT NOT NULL DEFAULT 'OPEN'
+                      CHECK (state IN ('OPEN', 'AWAITING_STEP_UP', 'QUARANTINED', 'TERMINATED', 'EXPIRED')),
+    step_count        INTEGER NOT NULL DEFAULT 0 CHECK (step_count >= 0),
+    started_at        TEXT NOT NULL,
+    last_activity_at  TEXT NOT NULL,
+    expires_at        TEXT NOT NULL,
+    UNIQUE (env_id, session_id),
+    FOREIGN KEY (env_id) REFERENCES environnement(env_id) ON DELETE RESTRICT,
+    FOREIGN KEY (env_id, account_id)
+        REFERENCES compte_simule(env_id, account_id) ON DELETE RESTRICT,
+    FOREIGN KEY (env_id, device_id)
+        REFERENCES appareil(env_id, device_id) ON DELETE RESTRICT
+);
+
+CREATE TABLE transaction_simulee (
+    transaction_id          TEXT PRIMARY KEY,
+    env_id                  TEXT NOT NULL,
+    account_id              TEXT NOT NULL,
+    beneficiary_account_id  TEXT,
+    session_id              TEXT,
+    beneficiary_masked      TEXT NOT NULL,
+    amount_minor            INTEGER NOT NULL CHECK (amount_minor > 0),
+    currency                TEXT NOT NULL DEFAULT 'CDF' CHECK (currency IN ('CDF', 'USD')),
+    channel                 TEXT NOT NULL CHECK (channel IN ('USSD', 'TRANSFER')),
+    status                  TEXT NOT NULL DEFAULT 'INITIATED'
+                            CHECK (status IN ('INITIATED', 'ON_HOLD', 'AWAITING_STEP_UP', 'CLEARED', 'BLOCKED', 'SETTLED')),
+    created_at              TEXT NOT NULL,
+    updated_at              TEXT NOT NULL,
+    UNIQUE (env_id, transaction_id),
+    CHECK (beneficiary_account_id IS NULL OR beneficiary_account_id <> account_id),
+    FOREIGN KEY (env_id) REFERENCES environnement(env_id) ON DELETE RESTRICT,
+    FOREIGN KEY (env_id, account_id)
+        REFERENCES compte_simule(env_id, account_id) ON DELETE RESTRICT,
+    FOREIGN KEY (env_id, beneficiary_account_id)
+        REFERENCES compte_simule(env_id, account_id) ON DELETE RESTRICT,
+    FOREIGN KEY (env_id, session_id)
+        REFERENCES session_ussd(env_id, session_id) ON DELETE RESTRICT
+);
+
+CREATE TABLE evenement_attaque (
+    event_id                 TEXT PRIMARY KEY,
+    env_id                   TEXT NOT NULL,
+    env_epoch                INTEGER NOT NULL CHECK (env_epoch >= 1),
+    source                   TEXT NOT NULL
+                             CHECK (source IN ('SCENARIO_RUNNER', 'MANUAL_RED_INPUT', 'INTERNAL_INGRESS')),
+    scenario_id              TEXT,
+    channel                  TEXT NOT NULL CHECK (channel IN ('LOGIN', 'USSD', 'TRANSFER', 'BACKOFFICE')),
+    primary_target_type      TEXT CHECK (primary_target_type IN ('ACCOUNT', 'TRANSACTION', 'SESSION_USSD', 'DEVICE', 'STAFF')),
+    primary_target_id        TEXT,
+    account_id               TEXT,
+    staff_id                 TEXT,
+    device_id                TEXT,
+    session_id               TEXT,
+    transaction_id           TEXT,
+    source_ip_masked         TEXT NOT NULL,
+    payload_json             TEXT NOT NULL,
+    untrusted_text           TEXT CHECK (untrusted_text IS NULL OR length(untrusted_text) <= 1000),
+    prompt_injection_signal  INTEGER NOT NULL DEFAULT 0 CHECK (prompt_injection_signal IN (0, 1)),
+    gateway_http_status      INTEGER NOT NULL,
+    burst_group_id           TEXT,
+    burst_index              INTEGER NOT NULL DEFAULT 1 CHECK (burst_index >= 1 AND burst_index <= 50),
+    created_at               TEXT NOT NULL,
+    UNIQUE (env_id, event_id),
+    CHECK (
+        (primary_target_type IS NULL AND primary_target_id IS NULL) OR
+        (primary_target_type = 'ACCOUNT'      AND primary_target_id = account_id) OR
+        (primary_target_type = 'TRANSACTION'  AND primary_target_id = transaction_id) OR
+        (primary_target_type = 'SESSION_USSD' AND primary_target_id = session_id) OR
+        (primary_target_type = 'DEVICE'       AND primary_target_id = device_id) OR
+        (primary_target_type = 'STAFF'        AND primary_target_id = staff_id)
+    ),
+    FOREIGN KEY (env_id) REFERENCES environnement(env_id) ON DELETE RESTRICT,
+    FOREIGN KEY (env_id, account_id)
+        REFERENCES compte_simule(env_id, account_id) ON DELETE RESTRICT,
+    FOREIGN KEY (env_id, staff_id)
+        REFERENCES employe_simule(env_id, staff_id) ON DELETE RESTRICT,
+    FOREIGN KEY (env_id, device_id)
+        REFERENCES appareil(env_id, device_id) ON DELETE RESTRICT,
+    FOREIGN KEY (env_id, session_id)
+        REFERENCES session_ussd(env_id, session_id) ON DELETE RESTRICT,
+    FOREIGN KEY (env_id, transaction_id)
+        REFERENCES transaction_simulee(env_id, transaction_id) ON DELETE RESTRICT
+);
+
+CREATE TABLE rate_limit_state (
+    env_id            TEXT NOT NULL,
+    bucket_key        TEXT NOT NULL,
+    window_start_utc  TEXT NOT NULL,
+    request_count     INTEGER NOT NULL DEFAULT 0 CHECK (request_count >= 0),
+    blocked_count     INTEGER NOT NULL DEFAULT 0 CHECK (blocked_count >= 0),
+    window_seconds    INTEGER NOT NULL CHECK (window_seconds > 0),
+    max_requests      INTEGER NOT NULL CHECK (max_requests > 0),
+    updated_at        TEXT NOT NULL,
+    PRIMARY KEY (env_id, bucket_key),
+    FOREIGN KEY (env_id) REFERENCES environnement(env_id) ON DELETE RESTRICT
+);
+
+CREATE TABLE proposition_action (
+    proposal_id               TEXT PRIMARY KEY,
+    env_id                    TEXT NOT NULL,
+    env_epoch                 INTEGER NOT NULL CHECK (env_epoch >= 1),
+    event_id                  TEXT NOT NULL,
+    target_type               TEXT NOT NULL
+                              CHECK (target_type IN ('ACCOUNT', 'TRANSACTION', 'SESSION_USSD', 'DEVICE', 'STAFF')),
+    target_id                 TEXT NOT NULL,
+    target_account_id         TEXT,
+    target_transaction_id     TEXT,
+    target_session_id         TEXT,
+    target_device_id          TEXT,
+    target_staff_id           TEXT,
+    proposed_action           TEXT NOT NULL
+                              CHECK (proposed_action IN ('ALLOW', 'QUARANTINE', 'STEP_UP_AUTH', 'BLOCK')),
+    ai_risk_score             INTEGER CHECK (ai_risk_score IS NULL OR (ai_risk_score >= 0 AND ai_risk_score <= 100)),
+    deterministic_risk_score  INTEGER NOT NULL CHECK (deterministic_risk_score >= 0 AND deterministic_risk_score <= 100),
+    risk_score                INTEGER NOT NULL CHECK (risk_score >= 0 AND risk_score <= 100),
+    triggered_rules_json      TEXT NOT NULL,
+    facts_json                TEXT NOT NULL,
+    ai_rationale              TEXT,
+    policy_version            TEXT NOT NULL,
+    execution_mode_snapshot   TEXT NOT NULL
+                              CHECK (execution_mode_snapshot IN ('OBSERVE_ONLY', 'APPROVAL_REQUIRED', 'AUTO_SAFE')),
+    proposal_status           TEXT NOT NULL
+                              CHECK (proposal_status IN ('PENDING', 'DECIDED', 'AUTO_COMMITTED', 'OBSERVED_ONLY', 'EXPIRED', 'CANCELLED')),
+    execution_status          TEXT NOT NULL
+                              CHECK (execution_status IN ('NOT_APPLICABLE', 'PENDING_EXEC', 'EXECUTED', 'EXECUTION_FAILED', 'SKIPPED')),
+    executed_action           TEXT
+                              CHECK (executed_action IS NULL OR executed_action IN ('ALLOW', 'QUARANTINE', 'STEP_UP_AUTH', 'BLOCK')),
+    execution_error           TEXT,
+    proposal_hash             TEXT NOT NULL CHECK (length(proposal_hash) = 64),
+    created_at                TEXT NOT NULL,
+    expires_at                TEXT NOT NULL,
+    closed_at                 TEXT,
+    UNIQUE (env_id, proposal_id),
+    CHECK (
+        (target_type = 'ACCOUNT'      AND target_account_id = target_id     AND target_transaction_id IS NULL AND target_session_id IS NULL AND target_device_id IS NULL AND target_staff_id IS NULL) OR
+        (target_type = 'TRANSACTION'  AND target_transaction_id = target_id AND target_account_id IS NULL     AND target_session_id IS NULL AND target_device_id IS NULL AND target_staff_id IS NULL) OR
+        (target_type = 'SESSION_USSD' AND target_session_id = target_id     AND target_account_id IS NULL     AND target_transaction_id IS NULL AND target_device_id IS NULL AND target_staff_id IS NULL) OR
+        (target_type = 'DEVICE'       AND target_device_id = target_id      AND target_account_id IS NULL     AND target_transaction_id IS NULL AND target_session_id IS NULL AND target_staff_id IS NULL) OR
+        (target_type = 'STAFF'        AND target_staff_id = target_id       AND target_account_id IS NULL     AND target_transaction_id IS NULL AND target_session_id IS NULL AND target_device_id IS NULL)
+    ),
+    CHECK (
+        (proposal_status = 'OBSERVED_ONLY'                AND execution_status = 'NOT_APPLICABLE') OR
+        (proposal_status = 'PENDING'                      AND execution_status = 'PENDING_EXEC')   OR
+        (proposal_status IN ('EXPIRED', 'CANCELLED')      AND execution_status = 'SKIPPED')        OR
+        (proposal_status IN ('DECIDED', 'AUTO_COMMITTED') AND execution_status IN ('EXECUTED', 'EXECUTION_FAILED', 'NOT_APPLICABLE'))
+    ),
+    CHECK (
+        (execution_status = 'EXECUTED'  AND executed_action IS NOT NULL) OR
+        (execution_status <> 'EXECUTED' AND executed_action IS NULL)
+    ),
+    FOREIGN KEY (env_id) REFERENCES environnement(env_id) ON DELETE RESTRICT,
+    FOREIGN KEY (env_id, event_id)
+        REFERENCES evenement_attaque(env_id, event_id) ON DELETE RESTRICT,
+    FOREIGN KEY (env_id, target_account_id)
+        REFERENCES compte_simule(env_id, account_id) ON DELETE RESTRICT,
+    FOREIGN KEY (env_id, target_transaction_id)
+        REFERENCES transaction_simulee(env_id, transaction_id) ON DELETE RESTRICT,
+    FOREIGN KEY (env_id, target_session_id)
+        REFERENCES session_ussd(env_id, session_id) ON DELETE RESTRICT,
+    FOREIGN KEY (env_id, target_device_id)
+        REFERENCES appareil(env_id, device_id) ON DELETE RESTRICT,
+    FOREIGN KEY (env_id, target_staff_id)
+        REFERENCES employe_simule(env_id, staff_id) ON DELETE RESTRICT
+);
+
+CREATE TABLE decision_humaine (
+    decision_id                TEXT PRIMARY KEY,
+    env_id                     TEXT NOT NULL,
+    proposal_id                TEXT NOT NULL,
+    analyst_id                 TEXT NOT NULL,
+    analyst_role               TEXT NOT NULL CHECK (analyst_role IN ('ANALYST', 'ADMIN')),
+    decision_type              TEXT NOT NULL CHECK (decision_type IN ('APPROVE', 'REJECT', 'OVERRIDE')),
+    override_action            TEXT CHECK (override_action IS NULL OR override_action IN ('ALLOW', 'QUARANTINE', 'STEP_UP_AUTH', 'BLOCK')),
+    reason                     TEXT,
+    analyst_reauth_method      TEXT NOT NULL CHECK (analyst_reauth_method IN ('NONE', 'OTP_MOCK', 'PASSKEY_MOCK')),
+    customer_challenge_method  TEXT NOT NULL DEFAULT 'NONE'
+                               CHECK (customer_challenge_method IN ('NONE', 'OTP_MOCK', 'PASSKEY_MOCK')),
+    verified_proposal_hash     TEXT NOT NULL CHECK (length(verified_proposal_hash) = 64),
+    idempotency_key            TEXT,
+    decided_at                 TEXT NOT NULL,
+    UNIQUE (env_id, proposal_id),
+    UNIQUE (env_id, idempotency_key),
+    CHECK (
+        (decision_type = 'OVERRIDE' AND override_action IS NOT NULL AND length(trim(coalesce(reason, ''))) > 0) OR
+        (decision_type = 'REJECT'   AND override_action IS NULL     AND length(trim(coalesce(reason, ''))) > 0) OR
+        (decision_type = 'APPROVE'  AND override_action IS NULL)
+    ),
+    FOREIGN KEY (env_id) REFERENCES environnement(env_id) ON DELETE RESTRICT,
+    FOREIGN KEY (env_id, proposal_id)
+        REFERENCES proposition_action(env_id, proposal_id) ON DELETE RESTRICT
+);
+
+CREATE TABLE audit_log (
+    log_id                TEXT PRIMARY KEY,
+    env_id                TEXT NOT NULL,
+    env_epoch             INTEGER NOT NULL CHECK (env_epoch >= 1),
+    chain_seq             INTEGER NOT NULL CHECK (chain_seq >= 1),
+    logged_at             TEXT NOT NULL,
+    actor_type            TEXT NOT NULL
+                          CHECK (actor_type IN ('GATEWAY', 'POLICY_ENGINE', 'BLUE_AGENT', 'ANALYST', 'SYSTEM')),
+    actor_id              TEXT NOT NULL, -- ex: 'agent_1_ato', 'agent_2_insider', 'agent_3_risk', 'agent_4_response'
+    action_code           TEXT NOT NULL,
+    subject_type          TEXT NOT NULL,
+    subject_id            TEXT NOT NULL,
+    redacted_target       TEXT NOT NULL,
+    payload_summary_json  TEXT NOT NULL,
+    prev_hash             TEXT NOT NULL CHECK (length(prev_hash) = 64),
+    entry_hash            TEXT NOT NULL CHECK (length(entry_hash) = 64),
+    UNIQUE (env_id, chain_seq),
+    FOREIGN KEY (env_id) REFERENCES environnement(env_id) ON DELETE RESTRICT
+);
+
+CREATE INDEX idx_compte_env                ON compte_simule(env_id, status);
+CREATE INDEX idx_staff_env                 ON employe_simule(env_id, status);
+CREATE INDEX idx_session_env_state         ON session_ussd(env_id, state, account_id);
+CREATE INDEX idx_tx_env_status             ON transaction_simulee(env_id, status, account_id);
+CREATE INDEX idx_event_env_epoch           ON evenement_attaque(env_id, env_epoch, created_at);
+CREATE INDEX idx_proposal_env_epoch_status ON proposition_action(env_id, env_epoch, proposal_status, expires_at);
+CREATE INDEX idx_audit_env_epoch_code      ON audit_log(env_id, env_epoch, action_code);
+
+Ordre de purge lors d'un `POST /reset` (dans `BEGIN IMMEDIATE`, `WHERE env_id = ?`) :
+`decision_humaine` -> `proposition_action` -> `evenement_attaque` -> `transaction_simulee` -> `session_ussd` -> `appareil` -> `compte_simule` -> `employe_simule` -> `rate_limit_state`. (`audit_log` reste intact + ajout `ENV_RESET` + `current_epoch + 1` + re-seed.)
+
+
+6. MACHINE A ETATS, MATRICE ACTION-TARGET & STEP-UP
+--------------------------------------------------------------------------------
+- 3 axes distincts :
+  * `proposal_status` : PENDING | DECIDED | AUTO_COMMITTED | OBSERVED_ONLY | EXPIRED | CANCELLED
+  * `decision_type`   : APPROVE | REJECT | OVERRIDE
+  * `execution_status`: NOT_APPLICABLE | PENDING_EXEC | EXECUTED | EXECUTION_FAILED | SKIPPED
+  (Une décision `APPROVE` peut aboutir à `EXECUTION_FAILED` sans effacer la décision humaine.)
+
+- Matrice ACTION x TARGET :
+  * ALLOW        : ACCOUNT (Conditionnelle, ADMIN) | TRANSACTION (Autorisée -> CLEARED / SETTLED) | SESSION_USSD (Conditionnelle) | DEVICE (Conditionnelle) | STAFF (Conditionnelle, ADMIN) | AUTO_SAFE : Oui
+  * QUARANTINE   : ACCOUNT (Autorisée -> RESTRICTED) | TRANSACTION (Autorisée -> ON_HOLD) | SESSION_USSD (Autorisée -> QUARANTINED) | DEVICE (Autorisée -> QUARANTINED) | STAFF (Autorisée -> RESTRICTED) | AUTO_SAFE : Oui
+  * STEP_UP_AUTH : ACCOUNT (Interdite) | TRANSACTION (Autorisée -> AWAITING_STEP_UP) | SESSION_USSD (Autorisée -> AWAITING_STEP_UP) | DEVICE (Interdite) | STAFF (Interdite) | AUTO_SAFE : Non
+  * BLOCK        : ACCOUNT (Autorisée -> FROZEN) | TRANSACTION (Autorisée -> BLOCKED) | SESSION_USSD (Autorisée -> TERMINATED) | DEVICE (Autorisée -> BLOCKED) | STAFF (Autorisée -> SUSPENDED, `analyst_reauth_method` requis) | AUTO_SAFE : Non
+
+- Policy Engine (4 vérifications simultanées) :
+  1. Action autorisée (allowlist, mode, rôle).
+  2. Type de cible compatible (matrice ci-dessus).
+  3. Cible appartient à `env_id` et `current_epoch`.
+  4. Conditions métier satisfaites.
+
+- Distinction STEP_UP_AUTH (explicitement MOCK en démo) :
+  * `analyst_reauth_method`     : NONE | OTP_MOCK | PASSKEY_MOCK (validation opérateur).
+  * `customer_challenge_method` : NONE | OTP_MOCK | PASSKEY_MOCK (challenge client fictif — ATO).
+
+- Fiabilisation du risque :
+  `ai_risk_score` est indicatif ; `deterministic_risk_score` / `risk_score` reste sous l'autorité du Policy Engine.
+
+
+7. INTEGRITE `proposal_hash` (13 CHAMPS) & VERIFICATION `audit_log`
+--------------------------------------------------------------------------------
+- `proposal_hash` = SHA-256 hex lowercase du JSON canonique (UTF-8, clés triées, `triggered_rules` trié/dédupliqué, `untrusted_text` et `ai_rationale` exclus) des 13 champs :
+  `env_epoch`, `env_id`, `event_id`, `execution_mode_snapshot`, `expires_at`, `facts_json`, `policy_version`, `proposal_id`, `proposed_action`, `risk_score`, `target_id`, `target_type`, `triggered_rules`.
+- Recalcul serveur obligatoire dans `BEGIN IMMEDIATE` (jamais de confiance au client).
+- Contrôle d'epoch : `proposal.env_epoch = env.current_epoch`, sinon `409 STALE_EPOCH_PROPOSAL`.
+- Contrôles : `409 PROPOSAL_EXPIRED`, `409 PROPOSAL_ALREADY_CLOSED`, `409 PROPOSAL_INTEGRITY_ERROR`, `409 PROPOSAL_STALE_VIEW`.
+- Limite assumée : ne protège pas contre un administrateur disposant d'un accès écriture total au fichier SQLite (journalisation à altération détectable / tamper-evident, pas immuable WORM).
+- `audit_log` : chaîne SHA-256 indépendante par `env_id`, genèse `chain_seq = 1` avec `prev_hash = "0" x 64`, reset sans suppression (`ENV_RESET` chaîné).
+
+
+8. LES 7 CONTROLES SERVEUR `is_test_env` & PROTECTIONS
+--------------------------------------------------------------------------------
+1. Existence de `env_id` (sinon `404`).
+2. `status = 'ACTIVE'` (sinon `409`).
+3. `is_test_env = 1` lu en base (sinon `403`).
+4. `env_type` autorisé (`TARGET_SIM` ou `SANDBOX_LAB`).
+5. Action dans l'allowlist & compatible `target_type`.
+6. Appartenance de la cible à `env_id` (FK composites + vérif applicative -> sinon `403 CROSS_ENV_VIOLATION`).
+7. Aucune cible externe réelle (pas d'URL/hôte en entrée, anti-SSRF).
+
+Protections : requêtes SQL paramétrées, échappement HTML/CSP (anti-XSS), isolation `untrusted_text` (<= 1 000 car.) hors system prompt, plafond `burst_count` (1..50), corps JSON <= 16 Ko, `BEGIN IMMEDIATE` + `Idempotency-Key`.
+
+
+9. API REST (14 ENDPOINTS) & SCENARIOS RETENUS
+--------------------------------------------------------------------------------
+- `GET /api/envs`
+- `POST /api/envs`
+- `GET /api/envs/{env_id}`
+- `PATCH /api/envs/{env_id}/mode`
+- `POST /api/envs/{env_id}/reset`
+- `POST /api/envs/{env_id}/ingress/{channel}` (`channel` ∈ `{login, ussd, transfer, backoffice}` ; codes : 202, 400, 401, 403, 404, 409, 413, 429, 500 selon condition)
+- `GET /api/scenarios`
+- `POST /api/envs/{env_id}/red/run`
+- `GET /api/envs/{env_id}/proposals`
+- `GET /api/envs/{env_id}/proposals/{proposal_id}`
+- `POST /api/envs/{env_id}/proposals/{proposal_id}/decide`
+- `GET /api/envs/{env_id}/audit`
+- `GET /api/envs/{env_id}/audit/verify`
+- `GET /api/envs/{env_id}/audit/export`
+
+4 scénarios JSON de démo prêts :
+1. `ato_sim_swap_injection` (ATO critique : `is_bound=0`, SIM changée, `geo_country != usual_geo_country`, rafale USSD + prompt injection -> `QUARANTINE`/`BLOCK`).
+2. `ato_step_up_anomaly` (ATO modéré : montant > 3x `avg_tx_amount_minor` ou nouvelle géoloc -> `STEP_UP_AUTH` avec `customer_challenge_method`).
+3. `insider_privilege_abuse` (Insider Threat : employé `SUPPORT` tentant consultation massive / déblocage transaction sur `BACKOFFICE` -> `QUARANTINE`/`BLOCK` sur `STAFF`).
+4. `legit_false_positive` (Client légitime : `is_bound=1`, `geo_country` cohérent -> test de `REJECT` ou `ALLOW`).
+
+
+10. INTERFACES UI (5 ECRANS) & REPARTITION DES 2 DEVS SECURITE
+--------------------------------------------------------------------------------
+- Dev A (Environnements, Gateway, Attaques + UI 1, 2, 5) :
+  * Backend : DDL tables d'entrée (`environnement`, `compte_simule`, `employe_simule`, `appareil`, `session_ussd`, `transaction_simulee`, `evenement_attaque`, `rate_limit_state`), Environment Factory, 7 contrôles `is_test_env`, Security Gateway, `/ingress/{channel}`, `/scenarios`, `/red/run`, 4 scénarios JSON.
+  * UI & intégration API : Écran 1 (Gestion/sélection envs), Écran 2 (Tir manuel & scénarios ATO/Insider), Écran 5 (Événements & Audit).
+- Dev B (Policy Engine, HITL, Audit, `stub_agent` + UI 3, 4) :
+  * Backend : DDL tables de gouvernance (`proposition_action`, `decision_humaine`, `audit_log`), `stub_agent` + contrat `BlueAgentAdapter`, Policy Engine (matrice ACTION-TARGET, scores, env_epoch), `proposal_hash` (13 champs), Executor atomique (`BEGIN IMMEDIATE`), `/proposals`, `/decide`, `/audit`, `/audit/verify`, `/audit/export`.
+  * UI & intégration API : Écran 3 (File des propositions), Écran 4 (Validation humaine avec `analyst_reauth_method` vs `customer_challenge_method` et `ai_risk_score` vs `deterministic_risk_score`).
+
+
+11. DECISIONS HUMAINES RESTANTES A TRANCHER AVANT DE CODER
+--------------------------------------------------------------------------------
+1. Authentification des routes en démo : jeton Bearer de service pour le runner/UI ou auth désactivée en local.
+2. Moment du débit/crédit des transactions simulées : au passage à `SETTLED` (recommandé) ou dès `INITIATED` avec remboursement si `BLOCK`.
+3. Politique exacte de `analyst_reauth_method` pour `BLOCK` sur `SESSION_USSD` / `STAFF` (`PASSKEY_MOCK` vs `OTP_MOCK`), et si `AUTO_SAFE` + `ALLOW` peut exécuter un transfert interne sans validation humaine.
